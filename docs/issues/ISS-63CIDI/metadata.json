@@ -1,0 +1,11 @@
+{
+  "issueId": "ISS-63CIDI",
+  "archivedAt": "2026-05-01T05:59:00.741Z",
+  "files": [
+    "issue.md",
+    "design.md",
+    "plan.md",
+    "todo.md",
+    "test-report.md"
+  ]
+}

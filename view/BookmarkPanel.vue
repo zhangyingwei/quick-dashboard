@@ -4,8 +4,22 @@
     class="bookmark-wapper"
     :class="{ 'bookmark-dark': isDarkModel }"
   >
-    <div class="bookmark-content-wrapper">
-      <div class="header">
+    <div class="bookmark-layout">
+      <div class="bookmark-tree-panel">
+        <BookmarkTree
+          :tree-data="bookmarkTreeData"
+          :selected-keys="selectedTreeKeys"
+          :expanded-keys="expandedKeys"
+          :is-dark-model="isDarkModel"
+          :search-text="searchText"
+          @select="onTreeSelect"
+          @expand="expandedKeys = $event"
+          @drop="onBookmarkDrop"
+          @rightClick="onFolderRightClick"
+        />
+      </div>
+      <div class="bookmark-content-wrapper">
+        <div class="header">
         <div class="search-box-wrapper">
           <search-outlined class="search-before-icon" />
           <input
@@ -89,6 +103,17 @@
         </div>
       </div>
 
+      <div class="subfolders-wrapper" v-if="subFolders.length > 0">
+        <span
+          v-for="folder in subFolders"
+          :key="folder.id"
+          class="subfolder-item"
+          @click="onTreeSelect([folder.id])"
+        >
+          <FolderOutlined /> {{ folder.title }}
+        </span>
+      </div>
+
       <div class="bookmarks-items-wrapper">
         <BookmarkCard
           @createTag="createTagOfItem"
@@ -98,10 +123,11 @@
           :info="item"
         />
       </div>
-    </div>
+      </div>
 
-    <a-back-top />
-    <NewBookmarkDrawer ref="newbookmarkdrawer" />
+      <a-back-top />
+      <NewBookmarkDrawer ref="newbookmarkdrawer" />
+    </div>
   </div>
 </template>
 <script>
@@ -119,6 +145,7 @@ import BookmarkCard from "./BookmarkCard";
 import chromeKits from "../utils/ChromeKits";
 import IndexedDbKits from "../utils/IndexedDbKits";
 import NewBookmarkDrawer from "./NewBookmarkDrawer";
+import BookmarkTree from "./BookmarkTree";
 import Logger from "../utils/Logger";
 import NProgress from "nprogress";
 import "nprogress/nprogress.css";
@@ -136,6 +163,7 @@ export default {
     LeftOutlined,
     RightOutlined,
     NewBookmarkDrawer,
+    BookmarkTree,
   },
   data() {
     return {
@@ -166,7 +194,17 @@ export default {
       },
       isDarkModel: false,
       canLoad: true,
+      selectedTreeKeys: ["all"],
+      expandedKeys: [],
+      bookmarkTreeData: [],
+      subFolders: [],
+      isSearching: false,
     };
+  },
+  computed: {
+    mocks() {
+      return { chromeKits };
+    },
   },
   methods: {
     initPageInfo() {
@@ -175,8 +213,64 @@ export default {
       this.pageIndex = 0;
       this.pageSize = 40;
       this.bookmarksPageList = [];
+      this.subFolders = [];
       this.alert.show = false;
       this.alert.message = "";
+      this.isSearching = false;
+    },
+    loadTreeData() {
+      chromeKits.getBookmarkTreeData().then((tree) => {
+        this.bookmarkTreeData = tree;
+      }).catch((err) => {
+        Logger.error("loadTreeData error", err);
+      });
+    },
+    async onTreeSelect(selectedKeys) {
+      this.selectedTreeKeys = selectedKeys;
+      this.searchText = "";
+      this.isSearching = false;
+      const targetKey = selectedKeys[0];
+      if (targetKey === "all") {
+        this.initPageInfo();
+        this.loadPage();
+      } else {
+        await this.loadFolderBookmarks(targetKey);
+        if (this.selectedTreeKeys[0] !== targetKey) return;
+        await this.updateSubFolders(targetKey);
+        if (this.selectedTreeKeys[0] !== targetKey) return;
+      }
+    },
+    async loadFolderBookmarks(folderId) {
+      this.bookmarksPageList = [];
+      NProgress.start();
+      try {
+        const bookmarks = await chromeKits.getBookmarksByFolderId(folderId, this.sort);
+        if (this.selectedTreeKeys[0] !== folderId) {
+          return;
+        }
+        this.bookmarksPageList = bookmarks;
+      } catch (err) {
+        Logger.error("loadFolderBookmarks error", err);
+      } finally {
+        NProgress.done();
+      }
+    },
+    async updateSubFolders(folderId) {
+      try {
+        const subFolders = await chromeKits.getSubFolders(folderId);
+        if (this.selectedTreeKeys[0] !== folderId) return;
+        this.subFolders = subFolders;
+      } catch (err) {
+        Logger.error("updateSubFolders error", err);
+      }
+    },
+    onBookmarkDrop({ dragNode, node }) {
+      // 预留：未来可调用 chrome.bookmarks.move(dragNode.key, { parentId: node.key })
+      Logger.debug("bookmark drop", dragNode, node);
+    },
+    onFolderRightClick({ event, node }) {
+      // 预留：未来可实现新建/重命名/删除文件夹
+      Logger.debug("folder right click", event, node);
     },
     bookmarksSortFunc(bookmarkLeft, bookmarkRight) {
       if (this.sort === "asc") {
@@ -194,9 +288,14 @@ export default {
       const text = this.searchText;
       if (text === "") {
         Logger.debug("search empty");
+        this.isSearching = false;
         this.pageIndex = 0;
         this.bookmarksPageList = [];
-        this.loadPage();
+        if (this.selectedTreeKeys[0] === "all") {
+          this.loadPage();
+        } else {
+          this.loadFolderBookmarks(this.selectedTreeKeys[0]);
+        }
         return;
       } else if (this.searchTextIsTag()) {
         Logger.debug("search tag");
@@ -208,8 +307,12 @@ export default {
       } else {
         NProgress.start();
         Logger.debug("search name");
+        this.isSearching = true;
         chromeKits.searchBookmarks(text).then((bookmarks) => {
           this.bookmarksPageList = bookmarks.sort(this.bookmarksSortFunc);
+        }).catch((err) => {
+          Logger.error("searchBookmarks error", err);
+        }).finally(() => {
           NProgress.done();
         });
       }
@@ -244,6 +347,11 @@ export default {
         .getBookmarksWithPage(this.pageIndex, this.pageSize, this.sort)
         .then((bookmarks) => {
           this.bookmarksPageList = [...this.bookmarksPageList, ...bookmarks];
+        })
+        .catch((err) => {
+          Logger.error("loadPage error", err);
+        })
+        .finally(() => {
           NProgress.done();
         });
     },
@@ -285,7 +393,7 @@ export default {
       if (scrollTop + clientHeight + 200 >= scrlllHeight) {
         Logger.debug("can load page");
         if (this.bookmarksPageList.length > 0 && this.canLoad) {
-          if (!this.searchText && !this.searchTextIsTag() && !this.searchTextIsNoTag()) {
+          if (!this.searchText && !this.searchTextIsTag() && !this.searchTextIsNoTag() && this.selectedTreeKeys[0] === 'all') {
             Logger.debug("load page");
             this.loadPage();
             this.canLoad = false;
@@ -362,9 +470,15 @@ export default {
       Logger.debug("sort change", e);
       this.sort = e.key;
       this.sortKeys[0] = e.key;
-      // this.initPageInfo();
-      // this.loadPage();
-      this.onSearchSubmit();
+      if (this.isSearching || this.searchTextIsTag() || this.searchTextIsNoTag()) {
+        this.onSearchSubmit();
+      } else if (this.selectedTreeKeys[0] === 'all') {
+        this.initPageInfo();
+        this.loadPage();
+      } else {
+        this.bookmarksPageList = [];
+        this.loadFolderBookmarks(this.selectedTreeKeys[0]);
+      }
     },
     loadDirsPage() {
       this.dir.pageIndex += 1;
@@ -422,6 +536,7 @@ export default {
   },
   created() {
     this.initThemeModel();
+    this.loadTreeData();
     this.loadPage();
     this.loadDirsPage();
     this.loadCachedNewBookmarks();
@@ -432,7 +547,6 @@ export default {
     document.querySelector("#app").addEventListener("scroll", this.registLoadPageEvent);
   },
   unmounted() {
-    window.removeEventListener("scroll", this.registLoadPageEvent, false);
     document.querySelector("#app").removeEventListener("scroll", this.registLoadPageEvent, false);
   },
 };
@@ -447,13 +561,22 @@ export default {
 .bookmark-wapper {
   height: 100%;
 }
-.bookmark-wapper .bookmark-content-wrapper {
-  /* 宽度70%， 居中，高度 200 颜色红色 */
+.bookmark-layout {
+  display: flex;
   width: 70%;
   margin: 0 auto;
-  height: 200px;
-  /* background-color: red; */
-  min-width: 600px;
+  min-width: 820px;
+}
+.bookmark-tree-panel {
+  width: 220px;
+  flex-shrink: 0;
+  margin-right: 16px;
+  padding-top: 40px;
+  overflow-y: auto;
+}
+.bookmark-wapper .bookmark-content-wrapper {
+  flex: 1;
+  min-height: 400px;
 }
 
 .bookmark-wapper .bookmark-content-wrapper .header {
@@ -630,5 +753,41 @@ export default {
   background-color: rgb(93, 99, 105) !important;
   color: rgb(234, 239, 243) !important;
   border: 0;
+}
+
+.subfolders-wrapper {
+  padding: 10px 0;
+  text-align: left;
+}
+.subfolder-item {
+  display: inline-block;
+  font-size: 14px;
+  font-family: "仿宋", "Courier New", Courier, monospace;
+  padding: 3px 10px;
+  cursor: pointer;
+  margin: 5px 5px;
+  border-radius: 6px;
+  background-color: #f0f0f0;
+  transition: 0.2s;
+}
+.subfolder-item:hover {
+  background-color: #d9d9d9;
+}
+.bookmark-dark .subfolder-item {
+  background-color: rgb(78, 83, 87);
+  color: rgb(234, 239, 243);
+}
+.bookmark-dark .subfolder-item:hover {
+  background-color: rgb(93, 99, 105);
+}
+
+.bookmark-dark .ant-tree {
+  color: rgb(234, 239, 243);
+}
+.bookmark-dark .ant-tree-node-selected {
+  background-color: rgb(15, 165, 235) !important;
+}
+.bookmark-dark .ant-tree-switcher {
+  color: rgb(234, 239, 243);
 }
 </style>
