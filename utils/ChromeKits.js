@@ -149,6 +149,42 @@ const chromeKits = {
         this._explanTree(item.children,bookmarkIds,dirIds);
       }
     });
+  },
+  _transformDirNode(node) {
+    if (node.url) return null;
+    const children = (node.children || [])
+      .map(child => this._transformDirNode(child))
+      .filter(Boolean);
+    return {
+      title: node.title,
+      key: String(node.id),
+      children: children.length > 0 ? children : undefined,
+      isLeaf: children.length === 0
+    };
+  },
+  getBookmarkTreeData() {
+    return chrome.bookmarks.getTree().then(tree => {
+      const rootChildren = tree[0].children || [];
+      return [{
+        title: '全部书签',
+        key: 'all',
+        children: rootChildren.map(child => this._transformDirNode(child)).filter(Boolean)
+      }];
+    });
+  },
+  getBookmarksByFolderId(folderId, sort = 'asc') {
+    return chrome.bookmarks.getChildren(folderId).then(children => {
+      const bookmarks = children.filter(item => item.url);
+      const sortFunc = sort === 'asc' ? (l, r) => parseInt(l.id) - parseInt(r.id) : (l, r) => parseInt(r.id) - parseInt(l.id);
+      bookmarks.sort(sortFunc);
+      const tagPromises = bookmarks.map(item => IndexedDbKits.queryItemTags(item));
+      return Promise.all(tagPromises).then(() => bookmarks);
+    });
+  },
+  getSubFolders(folderId) {
+    return chrome.bookmarks.getChildren(folderId).then(children => {
+      return children.filter(item => !item.url).map(item => ({ id: item.id, title: item.title }));
+    });
   }
 };
 
