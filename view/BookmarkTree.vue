@@ -5,14 +5,17 @@
       :selected-keys="selectedKeys"
       :expanded-keys="expandedKeys"
       :draggable="draggable"
+      :allow-drop="allowDrop"
       :filter-tree-node="filterTreeNode"
       @select="onSelect"
       @expand="onExpand"
       @drop="onDrop"
       @rightClick="onRightClick"
     >
-      <template #title="{ title }">
-        <span class="tree-node-title" :style="isDarkModel ? 'color: rgb(234, 239, 243)' : ''">
+      <template #title="{ title, key }">
+        <span class="tree-node-title">
+          <FolderOpenOutlined v-if="expandedKeys.includes(key)" />
+          <FolderOutlined v-else />
           {{ title }}
         </span>
       </template>
@@ -51,6 +54,10 @@ export default {
     draggable: {
       type: Boolean,
       default: false,
+    },
+    allowDrop: {
+      type: Function,
+      default: () => true,
     },
     searchText: {
       type: String,

@@ -123,10 +123,11 @@
           :info="item"
         />
       </div>
-    </div>
+      </div>
 
-    <a-back-top />
-    <NewBookmarkDrawer ref="newbookmarkdrawer" />
+      <a-back-top />
+      <NewBookmarkDrawer ref="newbookmarkdrawer" />
+    </div>
   </div>
 </template>
 <script>
@@ -198,8 +199,12 @@ export default {
       bookmarkTreeData: [],
       subFolders: [],
       isSearching: false,
-      mocks: { chromeKits },
     };
+  },
+  computed: {
+    mocks() {
+      return { chromeKits };
+    },
   },
   methods: {
     initPageInfo() {
@@ -208,6 +213,7 @@ export default {
       this.pageIndex = 0;
       this.pageSize = 40;
       this.bookmarksPageList = [];
+      this.subFolders = [];
       this.alert.show = false;
       this.alert.message = "";
       this.isSearching = false;
@@ -215,6 +221,8 @@ export default {
     loadTreeData() {
       chromeKits.getBookmarkTreeData().then((tree) => {
         this.bookmarkTreeData = tree;
+      }).catch((err) => {
+        Logger.error("loadTreeData error", err);
       });
     },
     async onTreeSelect(selectedKeys) {
@@ -226,23 +234,35 @@ export default {
         this.initPageInfo();
         this.loadPage();
       } else {
-        const bookmarks = await this.mocks.chromeKits.getBookmarksByFolderId(targetKey, this.sort);
-        if (this.selectedTreeKeys[0] === targetKey) {
-          this.bookmarksPageList = bookmarks;
-        }
-        const subFolders = await this.mocks.chromeKits.getSubFolders(targetKey);
-        if (this.selectedTreeKeys[0] === targetKey) {
-          this.subFolders = subFolders;
-        }
+        await this.loadFolderBookmarks(targetKey);
+        if (this.selectedTreeKeys[0] !== targetKey) return;
+        await this.updateSubFolders(targetKey);
+        if (this.selectedTreeKeys[0] !== targetKey) return;
       }
     },
     async loadFolderBookmarks(folderId) {
-      const bookmarks = await this.mocks.chromeKits.getBookmarksByFolderId(folderId, this.sort);
-      this.bookmarksPageList = bookmarks;
+      this.bookmarksPageList = [];
+      NProgress.start();
+      try {
+        const bookmarks = await chromeKits.getBookmarksByFolderId(folderId, this.sort);
+        if (this.selectedTreeKeys[0] !== folderId) {
+          return;
+        }
+        this.bookmarksPageList = bookmarks;
+      } catch (err) {
+        Logger.error("loadFolderBookmarks error", err);
+      } finally {
+        NProgress.done();
+      }
     },
     async updateSubFolders(folderId) {
-      const subFolders = await this.mocks.chromeKits.getSubFolders(folderId);
-      this.subFolders = subFolders;
+      try {
+        const subFolders = await chromeKits.getSubFolders(folderId);
+        if (this.selectedTreeKeys[0] !== folderId) return;
+        this.subFolders = subFolders;
+      } catch (err) {
+        Logger.error("updateSubFolders error", err);
+      }
     },
     onBookmarkDrop({ dragNode, node }) {
       // 预留：未来可调用 chrome.bookmarks.move(dragNode.key, { parentId: node.key })
@@ -290,6 +310,9 @@ export default {
         this.isSearching = true;
         chromeKits.searchBookmarks(text).then((bookmarks) => {
           this.bookmarksPageList = bookmarks.sort(this.bookmarksSortFunc);
+        }).catch((err) => {
+          Logger.error("searchBookmarks error", err);
+        }).finally(() => {
           NProgress.done();
         });
       }
@@ -324,6 +347,11 @@ export default {
         .getBookmarksWithPage(this.pageIndex, this.pageSize, this.sort)
         .then((bookmarks) => {
           this.bookmarksPageList = [...this.bookmarksPageList, ...bookmarks];
+        })
+        .catch((err) => {
+          Logger.error("loadPage error", err);
+        })
+        .finally(() => {
           NProgress.done();
         });
     },
@@ -519,7 +547,6 @@ export default {
     document.querySelector("#app").addEventListener("scroll", this.registLoadPageEvent);
   },
   unmounted() {
-    window.removeEventListener("scroll", this.registLoadPageEvent, false);
     document.querySelector("#app").removeEventListener("scroll", this.registLoadPageEvent, false);
   },
 };
@@ -549,7 +576,7 @@ export default {
 }
 .bookmark-wapper .bookmark-content-wrapper {
   flex: 1;
-  height: 200px;
+  min-height: 400px;
 }
 
 .bookmark-wapper .bookmark-content-wrapper .header {
